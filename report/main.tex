@@ -1,0 +1,237 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb,graphicx,booktabs,multirow,cite,url,xcolor,tikz}
+\usepackage[hidelinks]{hyperref}
+\definecolor{accent}{RGB}{95,42,110}
+
+\title{Learning to Stop:\\Delivering Answers from Reasoning Models Under Hard Token Budgets}
+\author{\IEEEauthorblockN{IERG5050 Course Project}
+\IEEEauthorblockA{Fall 2026}}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Small reasoning models often fail under a token limit for a surprisingly mundane reason: they keep reasoning after reaching a useful conclusion and never submit an answer. This paper separates that \emph{delivery failure} from failure to solve the problem. Across three 1.5--4B models, forcing a capped reasoning prefix to close its thinking channel and begin a boxed answer raises answer accuracy on a held-out MATH-500 subset from 16--31\% to 66--67\%. The cue is not merely copying a hidden boxed answer: only 2 of 69 prompted Qwen3-1.7B outputs match a box already present in the saved prefix. The natural training response---supervising only a correct closing suffix---is actively harmful. It makes the model stop after 17--21 tokens and reduces development accuracy to 1/32 by raising the early stop-token probability by roughly $10^{14}\times$. We therefore introduce two lightweight objectives that learn when to deliver while preserving the original reasoning policy: Prefix-Anchored Delivery Tuning (PADT), which adds forward-KL anchoring along the student prefix, and Same-Prefix Counterfactual DPO (CF-DPO), which contrasts correct stopping with both premature stopping and needless continuation. Using only student rollouts and an answer verifier, PADT reaches $57.3{\pm}2.9$\% and CF-DPO $55.3{\pm}0.6$\% autonomous accuracy on held-out MATH-500, compared with 23\% for the base thinking model. On a harder AMC/AIME set, CF-DPO reaches 28\% at 4K tokens, exposing both the promise and the remaining gap of learned delivery.
+\end{abstract}
+
+\begin{IEEEkeywords}
+reasoning models, token budgets, early stopping, preference optimization, LoRA
+\end{IEEEkeywords}
+
+\section{Introduction}
+A model can know an answer and still fail to return it. This distinction matters for reasoning models, which generate a private thinking channel before a final response. Under a hard token budget, the model may derive the right quantity, reconsider it repeatedly, and exhaust the budget before emitting a parseable answer. A conventional accuracy score records the whole event as ``wrong,'' hiding whether more reasoning was needed or whether the model simply failed to stop.
+
+This project began with that ambiguity. In early Qwen3-1.7B experiments, many errors were long, unfinished traces rather than clearly incorrect solutions. We therefore ask a single organizing question: \emph{can a small reasoning model learn to deliver an answer when it is ready, without damaging the reasoning that makes the answer possible?}
+
+Figure~\ref{fig:overview} summarizes the argument. We first use same-prefix forced completion as a diagnostic. If a short closing cue turns a capped prefix into a correct answer, then the prefix contained usable answer state even though the original run failed at the interface. We next show why the obvious training intervention fails: suffix-only supervision teaches the stop token everywhere, causing immediate termination. Finally, we preserve the reasoning policy while teaching delivery with two forms of anchoring. PADT constrains the adapted model to match the base model along the reasoning prefix; CF-DPO learns from matched pairs that differ only in whether the model stops too early, at the right point, or too late.
+
+The resulting story has three empirical steps:
+\begin{enumerate}
+  \item \textbf{Delivery is a distinct bottleneck.} Across Qwen3-1.7B, DeepSeek-R1-Distill-Qwen-1.5B, and Qwen3-4B, a full closing cue recovers 66--67 correct answers out of 100 on MATH-500, while natural strict accuracy is only 16--31.
+  \item \textbf{Teaching only the ending destroys the middle.} Equal-update suffix training collapses to 1/32 correct because the adapted policy assigns much more probability to closing throughout the reasoning prefix.
+  \item \textbf{Anchoring restores useful stopping.} PADT and CF-DPO improve autonomous held-out accuracy to 57.3\% and 55.3\%, respectively, without external teacher traces. CF-DPO also gives the strongest autonomous result on Hard-100 at a 4K budget (28\%).
+\end{enumerate}
+Code, configurations, and aggregated results are available at \url{https://github.com/YingtaoHuang/reasoning-delivery-under-token-budgets}.
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{\input{images/main_overview.tex}}
+\caption{The paper's causal chain. Capped reasoning often contains enough information to answer, but a closing cue is required to deliver it. Training on the closing suffix alone makes the stop token fire everywhere. Prefix anchoring instead preserves the base reasoning distribution while learning when to close and answer.}
+\label{fig:overview}
+\end{figure*}
+
+\section{Problem: Solving Versus Delivering}
+Let a reasoning model generate tokens $y_{1:L}$ under hard budget $B$, with $L\le B$. A response is \emph{answer-correct} if its final boxed expression passes Math-Verify, and \emph{strict-correct} only if the model also completes autonomously. This distinction prevents an application-side stop rule from being credited as learned model behavior:
+\begin{equation}
+\begin{aligned}
+A_i &= \mathbb{1}[\mathrm{Verify}(f(y_i),r_i)],\\
+S_i &= A_i\,\mathbb{1}[\mathrm{model\text{-}complete}(y_i)].
+\end{aligned}
+\end{equation}
+
+\subsection{Forced completion as a diagnostic}
+For a run that has not closed naturally, we retain its exact prefix up to checkpoint $t$ and append
+\begin{center}
+\texttt{</think> Final answer: \textbackslash boxed\{}
+\end{center}
+before greedily decoding at most 128 additional tokens. The total sequence still obeys the same budget. The continuation stops at the first balanced closing brace. This intervention is not an autonomous solution; it is a probe of what answer can be elicited from the saved state.
+
+The cue has two separable jobs. The \texttt{</think>} token changes channel state, while \texttt{\textbackslash boxed\{} asks for a compact answer. Removing either component lets us distinguish answer content from protocol-valid delivery.
+
+\subsection{Why local stop supervision is dangerous}
+Suppose a correct student prefix is followed by a short target suffix such as \texttt{</think> Final answer: \textbackslash boxed\{a\}}. With loss applied only to that suffix, the model receives a strong signal to raise closing-token probability but no signal to preserve the distribution that produced the prefix. Because the same parameters act at every position, a local lesson at the end can become a global bias toward stopping.
+
+This motivates a training objective with two responsibilities: reward correct delivery near readiness and protect the earlier reasoning process.
+
+\section{Anchored Delivery Learning}
+Training examples begin with base-model rollouts. At checkpoints $t\in\{512,1024,1536\}$, forced completion and Math-Verify identify the earliest prefix $t^*$ from which a correct answer $a^*$ can be elicited. Thus both methods use answer supervision through a verifier, but neither uses an external model's chain of thought.
+
+\subsection{Prefix-Anchored Delivery Tuning}
+PADT applies cross-entropy to the verified closing suffix and forward KL to every token position $j$ in the student-generated prefix $P$:
+\begin{equation}
+\begin{aligned}
+\mathcal{L}_{\mathrm{PADT}}={}&\mathcal{L}_{\mathrm{CE}}(\text{close and answer}\mid x,y_{1:t^*})\\
+&+\frac{\lambda}{|P|}\sum_{j\in P}D_{\mathrm{KL}}\!\left(\pi_{\mathrm{base}}(\cdot\mid x,y_{<j})\,\Vert\,\pi_\theta(\cdot\mid x,y_{<j})\right).
+\end{aligned}
+\end{equation}
+The suffix term teaches delivery; the KL term prevents the adapted model from rewriting the policy along the path that made delivery possible. Forward KL is important here because it preserves the base distribution's support. Reverse KL over-penalizes new stop probability where the base assigns almost none, making the model reluctant to terminate even near readiness.
+
+\subsection{Same-Prefix Counterfactual DPO}
+CF-DPO turns the same checkpoints into two matched preference types. For \emph{stop when ready}, the chosen continuation closes at $t^*$ with the verified answer, while the rejected continuation keeps reasoning beyond $t^*$. For \emph{do not stop early}, the chosen continuation keeps reasoning until $t^*$, while the rejected one closes at an earlier checkpoint with a wrong answer. The shared prefix controls for problem and reasoning history; the contrast isolates timing.
+
+With length-normalized log probability $\bar\ell$ and a frozen base reference, the loss is
+\begin{equation}
+\mathcal{L}_{\mathrm{CF\text{-}DPO}}=-\log\sigma\!\left(\beta[\Delta_\theta(y_w)-\Delta_\theta(y_l)]\right)-\alpha\bar\ell_\theta(y_w),
+\end{equation}
+where $\Delta_\theta(y)=\bar\ell_\theta(y)-\bar\ell_{\mathrm{base}}(y)$. Length normalization makes a short closing suffix comparable to a long overrun; the NLL term keeps the chosen continuation learnable.
+
+\section{Experimental Setup}
+\textbf{Models and decoding.} The main model is Qwen3-1.7B. Cross-model diagnostics add DeepSeek-R1-Distill-Qwen-1.5B and Qwen3-4B. Thinking runs use temperature 0.6, top-$p$ 0.95, and top-$k$ 20; no-thinking runs use temperature 0.7 and top-$p$ 0.8. Unless stated otherwise, the budget is 2,048 tokens.
+
+\textbf{Data.} Training draws from the RSR pool~\cite{rsr}. Of 96 candidate problems, 79 have a verified student checkpoint; 76 are retained for gradient accumulation. Development uses 32 disjoint RSR problems. The primary held-out evaluation is a frozen 100-problem subset of MATH-500~\cite{math500}, after removing 18 exact or template-near overlaps. Hard-100 contains 40 AMC 2023 and 60 AIME 2024--2025 problems. Public benchmarks may occur in model pretraining, so ``held-out'' here means unseen during this project, not contamination-free.
+
+\textbf{Training.} All adapters use LoRA~\cite{lora} with rank 16, scale 32, and dropout 0.05. PADT uses 228 examples and 57 updates at learning rate $10^{-4}$. CF-DPO uses 244 pairs and 61 updates at $5\times10^{-5}$. Three training seeds are reported for the principal methods. Math-Verify~\cite{mathverify} grades final expressions. Exact McNemar tests are used for paired comparisons.
+
+\textbf{Baselines.} Base thinking and no-thinking separate explicit reasoning from direct answering. Full-trajectory SFT uses GPT-OSS teacher traces; reasoning-only SFT masks the teacher's final answer. Suffix-only SFT, chosen-only SFT, reverse-KL PADT, and random-label DPO test which parts of the proposed objectives are necessary.
+
+\section{Results}
+\subsection{A short cue reveals a large delivery gap}
+Table~\ref{tab:crossmodel} presents the key diagnostic. With natural thinking, most runs fail to close before 2,048 tokens: strict accuracy is 23\% for Qwen3-1.7B, 31\% for DeepSeek-1.5B, and 16\% for Qwen3-4B. Adding only \texttt{\textbackslash boxed\{} often elicits the correct value, but none of the prompted cases is protocol-valid because the thinking channel remains open. The full cue produces 66--67 correct, parseable answers for every model. These remain application-stopped answers, so autonomous strict accuracy is unchanged.
+
+\begin{table}[t]
+\centering\footnotesize\setlength{\tabcolsep}{2.6pt}
+\caption{MATH-500 held-out subset ($n=100$, $B=2048$). ``Box content'' counts correct answer content after adding only \texttt{\textbackslash boxed\{}; valid prompted outputs are zero in all three rows. ``Full cue'' closes the channel and requests the box.}
+\label{tab:crossmodel}
+\resizebox{\columnwidth}{!}{\begin{tabular}{lrrrr}
+\toprule
+Model & Natural strict & Cue needed & Box content & Full cue answer\\
+\midrule
+Qwen3-1.7B & 23 & 69 & 66 & \textbf{67}\\
+DeepSeek-R1-1.5B & 31 & 60 & 66 & \textbf{66}\\
+Qwen3-4B & 16 & 71 & 65 & \textbf{67}\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Figure~\ref{fig:cue} shows that this gain is stable across three generation seeds for Qwen3-1.7B. It also explains why the cue works. In the 69 prefixes that required intervention, only two prompted answers match any boxed expression already present in the exact prefix, while 42 of the 67 non-matching answers are correct. The intervention usually serializes an unboxed conclusion or completes a short remaining step; it does not simply copy a hidden box.
+
+\begin{figure*}[t]
+\centering
+\begin{minipage}[t]{.49\textwidth}
+  \centering\includegraphics[width=\linewidth]{images/revision_cue_components.pdf}
+\end{minipage}\hfill
+\begin{minipage}[t]{.49\textwidth}
+  \centering\includegraphics[width=\linewidth]{images/revision_generation_seeds.pdf}
+\end{minipage}
+\caption{Left: the boxed-answer prefix elicits content, but closing the thinking channel is required for a valid response. Right: the 43--44 point forced-completion gain persists across three seeds, although direct no-thinking remains strongest on this routine benchmark.}
+\label{fig:cue}
+\end{figure*}
+
+A representative correct prefix had already stated ``$a+b=202$'' and then entered a self-doubt loop. Forced completion returned \texttt{202} in three tokens. A representative error had computed an intermediate value 57 for a problem whose requested largest integer was 58; the cue faithfully returned 57. Forced completion therefore exposes available state, not guaranteed truth.
+
+\subsection{Naive stopping supervision collapses reasoning}
+The diagnostic suggests training the model to close on its own, but suffix-only SFT fails dramatically. After the same 57 updates used by the main methods, both verifier-selected suffix training and random-prefix suffix training score 1/32 and terminate after only 17--21 tokens. The failure does not depend on selecting unusually easy prefixes.
+
+Figure~\ref{fig:mechanism} gives the mechanism. In the base model, the probability of \texttt{</think>} is below $3\times10^{-17}$ after token 128. Suffix-only training raises it by about $10^{14}\times$ across early positions and moves the prefix distribution by 7.5 nats of forward KL. PADT keeps prefix KL at 0.013 nats, leaves early closing probability near its base level, and raises it mainly at later positions. Reverse-KL PADT constrains the stop token too strongly at those later positions and consequently under-terminates.
+
+\begin{figure*}[t]
+\centering
+\begin{minipage}[t]{.49\textwidth}
+  \centering\includegraphics[width=\linewidth]{images/revision_training_seeds.pdf}
+\end{minipage}\hfill
+\begin{minipage}[t]{.49\textwidth}
+  \centering\includegraphics[width=\linewidth]{images/revision_eos_prob_curve.pdf}
+\end{minipage}
+\caption{Left: development accuracy and output length for matched training controls. Right: stop-token probability along frozen base-model prefixes. Suffix-only SFT turns a local closing target into a global stopping bias; forward-KL anchoring preserves early reasoning and permits a later rise.}
+\label{fig:mechanism}
+\end{figure*}
+
+The counterfactual controls tell the same story. Chosen-only SFT, which removes rejected continuations from CF-DPO, collapses to 2/32; randomizing half the preference labels returns to base performance (6/32). Correct answers alone are insufficient: the model needs information about \emph{when not to stop}.
+
+\subsection{Anchoring restores autonomous delivery}
+Table~\ref{tab:final} reports the frozen 100-problem result. The base thinking model solves 23\%. PADT reaches 59\% on the main seed and $57.3{\pm}2.9$\% across three training seeds. CF-DPO reaches 55\% and $55.3{\pm}0.6$\%. Both gains are large in paired testing ($p<10^{-8}$ on the main seed), and neither method uses external teacher reasoning.
+
+\begin{table*}[t]
+\centering\footnotesize\setlength{\tabcolsep}{4.1pt}
+\caption{Held-out MATH-500 subset ($n=100$, $B=2048$). Multi-seed values are mean$\pm$sd across three training seeds. ``Short'' counts outputs below 256 tokens and helps identify premature-stop collapse.}
+\label{tab:final}
+\resizebox{\textwidth}{!}{\begin{tabular}{llrrrrrr}
+\toprule
+Method & Supervision & Strict & 3-seed strict & EOS (precision) & Mean tokens & Short & Main-seed gain\\
+\midrule
+Base thinking & none & 23 & -- & 23 (100\%) & 1,906 & 0 & --\\
+Base no-thinking & answers via prompting & 70 & $69.7{\pm}1.5$ & 90 (77.8\%) & 752 & 9 & --\\
+Chosen-only SFT & student + verifier & 14 & -- & 85 (16.5\%) & 325 & 85 & $-9$\\
+PADT reverse KL & student + verifier & 37 & -- & 37 (100\%) & 1,827 & 0 & $+14$\\
+CF-DPO & student + verifier & \textbf{55} & $\mathbf{55.3{\pm}0.6}$ & 61 (90.2\%) & 1,536 & \textbf{0} & $+32$\\
+PADT forward KL & student + verifier & \textbf{59} & $\mathbf{57.3{\pm}2.9}$ & 96 (61.5\%) & 884 & 2 & $+36$\\
+Reasoning-only SFT & teacher reasoning & 70 & -- & 85 (82.4\%) & 674 & 46 & $+47$\\
+Full-trajectory SFT & teacher trace & 73 & $68.0{\pm}4.4$ & 85 (85.9\%) & 643 & 44 & $+50$\\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+The methods make different trade-offs. PADT closes often (96/100 on the main seed) and is concise, but its EOS precision is only 61.5\%. CF-DPO closes less often (61/100) yet is correct on 90.2\% of completed runs and produces no outputs below 256 tokens. In practical terms, PADT is the aggressive policy and CF-DPO the conservative one.
+
+Teacher Full-SFT remains strongest on the main seed (73\%), and reasoning-only teacher supervision reaches 70\%. This result is informative: much of teacher SFT's benefit comes from preserving and shaping reasoning, not merely copying final answers. On this relatively routine set, direct no-thinking also reaches 70\% with fewer tokens, so explicit reasoning is not automatically the best deployment choice.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=\textwidth]{images/revision_padt_final.pdf}
+\caption{Left: development ablations identify the useful anchoring range and show that reverse KL, KL-only training, chosen-only SFT, and random preference pairs each remove a necessary ingredient. Right: held-out accuracy versus output length. PADT is shorter and closes more often; CF-DPO is longer but more selective.}
+\label{fig:final}
+\end{figure*}
+
+\subsection{Hard problems reward conservative stopping}
+Hard-100 changes the ranking. At 2K tokens, no-thinking and teacher-based adapters reach 23--25\%, while CF-DPO reaches only 12\% because it often refuses to stop. At 4K, that conservatism becomes useful: CF-DPO reaches 28\%, ahead of Full-SFT and reasoning-only at 25\%, PADT at 21\%, and no-thinking at 20\% (Table~\ref{tab:hard}). Its 90.3\% EOS precision indicates that it usually stops only after obtaining a correct answer.
+
+\begin{table}[t]
+\centering\footnotesize\setlength{\tabcolsep}{2.9pt}
+\caption{Hard-100 at a 4,096-token budget. ``Forced answer'' is application-stopped and therefore retains the base model's 14\% autonomous strict score.}
+\label{tab:hard}
+\resizebox{\columnwidth}{!}{\begin{tabular}{lrrrr}
+\toprule
+Method & Answer & Strict & EOS precision & Mean tokens\\
+\midrule
+No-thinking & 20 & 20 & 24.7\% & 2,088\\
+Base thinking & 14 & 14 & 100\% & 3,896\\
+Forced answer & \textbf{35} & 14 & app-stop & 3,798\\
+Full-SFT & 25 & 25 & 36.2\% & 2,288\\
+Reasoning-only & 25 & 25 & 43.9\% & 2,720\\
+PADT & 21 & 21 & 22.8\% & \textbf{1,432}\\
+CF-DPO & \textbf{28} & \textbf{28} & \textbf{90.3\%} & 3,514\\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+Forced completion extracts 35 correct answers from the base 4K prefixes, 15 more than same-budget no-thinking ($p=0.0026$), but only 14 are autonomous. This is the central gap in one row: the reasoning state contains more answers than the model can independently deliver. CF-DPO closes part of that gap, but seven elicitable answers remain unrealized.
+
+\section{Related Work}
+Test-time budget forcing~\cite{s1} and Qwen3's thinking-budget interface~\cite{qwen3,qwendocs} control how long a model reasons. Datta \emph{et al.}~\cite{decideearly} probe partial prefixes with forced completion to study when answers stabilize; we use the probe to separate answer state from protocol delivery and then train autonomous stopping. Shared-prefix replay has also been used to audit early stopping and post-stop drift~\cite{stoppingsurvey}, while sparse-chain studies ask how much intermediate reasoning is required for extraction~\cite{sparsecot}.
+
+For training, Settle~\cite{settle} learns stop decisions from answer stability and regularizes non-stop logits. Full-trajectory distillation instead transfers teacher reasoning~\cite{reasoningteachers}, commonly through parameter-efficient adapters such as LoRA~\cite{lora}. Our focus is the failure mode between these approaches: short suffix supervision is cheap but destabilizes the whole prefix. PADT and CF-DPO show two ways to retain cheap student-generated data while explicitly protecting reasoning or contrasting stop timing.
+
+\section{Discussion and Limitations}
+The experiments suggest a simple deployment rule. For routine problems, first test whether no-thinking already meets the accuracy requirement; on MATH-500 it is both stronger and cheaper than the base thinking mode. If explicit reasoning must be retained, PADT favors short, frequent completion, while CF-DPO favors precision and uses additional budget on difficult problems. If an external wrapper is acceptable, forced completion is a strong fallback, but it should not be reported as autonomous model accuracy.
+
+Several limits qualify the conclusions. Training uses only 76 problems and a single 1.7B backbone; the cross-model result covers the diagnostic, not training transfer. The verifier checks final expressions rather than intermediate reasoning, and the method does not directly extend to open-ended tasks without a reliable judge. Equal-update controls do not equalize training FLOPs. Some baseline experiments ran on A30 GPUs and later extensions on A100 GPUs, although weights and decoding policies were held fixed. Finally, public math benchmarks cannot rule out pretraining contamination.
+
+\section{Conclusion}
+Hard-budget reasoning failure is not always a lack of mathematical progress. Across three small reasoning models, a short closing cue frequently converts an unfinished trace into a correct answer, revealing a delivery bottleneck. Yet directly training the ending makes the model stop everywhere. The successful intervention is to treat stopping as a policy-timing problem: preserve the reasoning prefix, and teach both when to stop and when to continue. PADT and CF-DPO implement these ideas with student rollouts and verifier feedback, raising autonomous held-out accuracy from 23\% to roughly 55--57\%. The remaining gap to forced completion on Hard-100 shows the next challenge clearly: learn to recognize readiness as reliably as an external interface can exploit it.
+
+\begin{thebibliography}{13}
+\bibitem{s1} N. Muennighoff \emph{et al.}, ``s1: Simple test-time scaling,'' arXiv:2501.19393, 2025.
+\bibitem{qwen3} A. Yang \emph{et al.}, ``Qwen3 technical report,'' arXiv:2505.09388, 2025.
+\bibitem{qwendocs} Qwen Team, ``Thinking budget,'' Qwen documentation, 2026. [Online]. Available: \url{https://qwen.readthedocs.io/en/v3.0/getting_started/thinking_budget.html}
+\bibitem{decideearly} A. Datta \emph{et al.}, ``Large language models decide early and explain later,'' arXiv:2604.22266, 2026.
+\bibitem{stoppingsurvey} Q. H. Nguyen \emph{et al.}, ``Early stopping in large reasoning models: A survey and empirical audit of efficiency and reliability,'' arXiv:2611.00166, 2026.
+\bibitem{settle} R. Brown, Z. Fu, and C. Russell, ``Settle: Learning when to stop reasoning,'' arXiv:2609.38997, 2026.
+\bibitem{sparsecot} Y.-C. Chen \emph{et al.}, ``Rethinking dense sequential chains: Reasoning language models can extract answers from sparse, order-shuffling chain-of-thoughts,'' arXiv:2605.07307, 2026.
+\bibitem{reasoningteachers} N. Ho, L. Schmid, and S.-Y. Yun, ``Large language models are reasoning teachers,'' arXiv:2212.10071, 2023.
+\bibitem{lora} E. J. Hu \emph{et al.}, ``LoRA: Low-rank adaptation of large language models,'' arXiv:2106.09685, 2021.
+\bibitem{qwenmodel} Qwen Team, ``Qwen3-1.7B model card,'' 2025. [Online]. Available: \url{https://huggingface.co/Qwen/Qwen3-1.7B}
+\bibitem{rsr} Y. Yang \emph{et al.}, ``Which reasoning trajectories teach students to reason better? A simple metric of informative alignment,'' arXiv:2601.14249, 2026.
+\bibitem{math500} H. Lightman \emph{et al.}, ``Let's verify step by step,'' arXiv:2305.20050, 2023.
+\bibitem{mathverify} Hugging Face, ``Math-Verify,'' 2026. [Online]. Available: \url{https://github.com/huggingface/Math-Verify}
+\end{thebibliography}
+\end{document}
