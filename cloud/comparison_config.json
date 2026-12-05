@@ -1,0 +1,61 @@
+{
+  "stage": "pilot100_equal_epoch",
+  "methods": [
+    "random",
+    "shortest",
+    "rsr",
+    "proposed_top2",
+    "proposed_top3"
+  ],
+  "train_problems": 100,
+  "dev_problems": 30,
+  "training": {
+    "epochs": 1,
+    "per_device_batch_size": 1,
+    "gradient_accumulation_steps": 4,
+    "learning_rate": 0.0001,
+    "seed": 5050,
+    "lora_r": 16,
+    "lora_alpha": 32,
+    "lora_dropout": 0.05,
+    "target_modules": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ],
+    "max_input_tokens": 8192,
+    "precision": "bfloat16",
+    "gradient_checkpointing": true,
+    "packing": false,
+    "lr_scheduler": "constant",
+    "weight_decay": 0.0,
+    "max_grad_norm": 1.0,
+    "reload_probe": "What is 2 + 2?",
+    "generation_max_new_tokens": 64,
+    "max_wall_minutes": 20,
+    "purpose": "pilot equal-epoch comparison; independently initialized adapters"
+  },
+  "evaluation": {
+    "split": "dev",
+    "enable_thinking": true,
+    "max_new_tokens": 4096,
+    "do_sample": true,
+    "temperature": 0.6,
+    "top_p": 0.95,
+    "top_k": 20,
+    "min_p": 0.0,
+    "num_return_sequences": 1,
+    "batch_size": 8,
+    "seed": 5051,
+    "use_model_defaults": false,
+    "max_wall_minutes_per_model": 30,
+    "answer_policy": "last boxed answer after closing think tag; Math-Verify 0.8.0 against dataset reference",
+    "interpretation": "one sample per question; 30-question pilot, not final benchmark results",
+    "seed_strategy": "fixed batches in dev order; paired batch seed across checkpoints",
+    "timing_scope": "batch wall time; per-question generation_seconds is amortized, not latency"
+  }
+}

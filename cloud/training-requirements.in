@@ -1,0 +1,6 @@
+-r requirements.in
+trl==0.23.1
+peft==0.17.1
+datasets==4.1.1
+# datasets 4.1.1 declares this upper bound.
+fsspec==2025.9.0
