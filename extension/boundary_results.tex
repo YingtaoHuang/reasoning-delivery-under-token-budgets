@@ -1,0 +1,15 @@
+\textbf{One punctuation change.} We fixed site 16 after the development scan and intervened on 100 Hard-100 questions. We supplied the same opening tag, newline, and \emph{Okay} followed by either a newline or a comma. Let $a$ and $b$ be the base and adapted MLP outputs on the same tokens. We insert $a+\rho(b-a)$ into the frozen model.
+\begin{center}
+\footnotesize
+\begin{tabular}{@{}lrrrrr@{}}\toprule
+Donor share $\rho$ & 0 & .25 & .50 & .75 & 1\\\midrule
+Okay + newline & 0 & 1 & 30 & 81 & 99\\
+Okay + comma & 0 & 0 & 0 & 0 & 0\\
+16 natural tokens + newline &13&16&17&21&26\\\bottomrule
+\end{tabular}
+\end{center}
+Counts show top-ranked closes out of 100. At the first stem, applying only the adapted MLP to the base input yields zero closes. A norm-matched random displacement yields four. The transferred output carries information from upstream computation. The strong context dependence cautions against interpreting this site as a general detector of mathematical readiness.
+
+\textbf{Tracing the signal upstream.} On 32 development prompts with the fixed \emph{Okay} plus newline opening, the adapted input to MLP 16 passed through the base MLP triggers 32 closes when transplanted. The adapted MLP applied to the base input triggers zero. We then restore one earlier component's base output in the donor, recompute its MLP 16 output, and transfer only that output into the base. We rank 33 upstream sites by loss of closing log odds on 32 training prompts. The strongest site, MLP 14, reduces development closes from 32 to 10. Restoring all four leading sites together leaves eight. This locates an influence on the transferred signal, without showing that the original adapter needs this route.
+
+\textbf{Blocking the route.} On Hard-100 with the same opening, inserting the donor's MLP 14 output directly into the base triggers 34 closes. Clamping MLP 16 back to its unedited base output cancels 31 of these, leaving three. On 16 natural tokens followed by a newline the counts instead move from nine to 18. The route matters for this particular opening. The donor itself still closes on all 100 fixed openings when its MLP 14 output is restored.

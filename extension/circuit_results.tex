@@ -1,0 +1,28 @@
+\subsection{Can one internal output trigger a close?}
+We greedily run the collapsed adapter to just before its first \texttt{</think>} and replay the same tokens through both models. In 30 of 32 development questions the generated text is an opening tag followed by a newline, the word \emph{Okay} and another newline. In two it is just the opening tag and a newline. Selecting closure events lets us study how a close is implemented. It cannot tell us how often ordinary reasoning reaches those states.
+
+At each of 28 blocks, we replace the output of either self-attention or the MLP at the last position. All parameters stay fixed. Later layers recompute normally. For close token $c$ and vocabulary logits $u$, we measure the change in
+\begin{equation}
+ L_c=u_c-\log\sum_{v\ne c}\exp u_v.
+\end{equation}
+We rank the 56 sites on 32 training questions by how much replacing an adapter output with its base counterpart reduces $L_c$. The four leading sites are MLPs at zero-based indices 21, 9, 14 and 16. We test both directions on disjoint development questions.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Single-position swaps just before the adapter closes. Counts show how often closing ranks first. Changes in log odds are means in nats.}
+\begin{tabular}{@{}lrrrr@{}}\toprule
+&\multicolumn{2}{c}{Base receives adapter}&\multicolumn{2}{c}{Adapter receives base}\\
+MLP & $\Delta L_c$ & Close / 32 & $\Delta L_c$ & Close / 32\\\midrule
+Unedited & 0 & 0 & 0 & 32\\
+21 & 5.66 & 29 & $-1.42$ & 30\\
+9 & 2.19 & 2 & $-1.09$ & 30\\
+14 & 3.25 & 10 & $-0.92$ & 30\\
+16 & 9.80 & 30 & $-1.14$ & 30\\\bottomrule
+\end{tabular}
+\end{table}
+
+The surprising result is the asymmetry. Transplanting MLP 16's output into the base makes closing the top prediction in 30 cases. Replacing it in the adapter prevents only two closes. The output is often sufficient in this context and rarely necessary on its own. At 16 naturally generated base tokens, none of the four swaps triggers a close in the base.
+
+\input{boundary_results.tex}
+
+\textbf{Suppressing a token can destroy the trace.} We average adapter-minus-base output differences over training events. Adding these four vectors at every decoding step induces closure within 32 tokens on all 32 development prompts, versus zero for each of five norm-matched Gaussian controls. Subtracting them suppresses all 32 early closes in the adapter. Yet every edited trace degenerates into repeated newlines. One random control also suppresses all closes. A low close rate alone would label this a rescue. Reading the actual generations rules out that interpretation.

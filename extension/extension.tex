@@ -1,0 +1,89 @@
+\section{Can a writer leave reasoning untouched?}
+\emph{Post-submission extension.} At a supplied checkpoint, a writer reads the cached reasoning states on a separate branch. The solver retains its original cache.
+
+\subsection{What does a loss mask protect?}
+A causal transformer with frozen weights $W$ and trainable residual $BA$ predicts the first suffix target at index $k$ from position $k-1$. That position attends to earlier adapted keys and values even if their losses are masked. An update can change both prefix encoding and answer decoding.
+
+We intervene on the first path. For each attention and feed-forward projection, define
+\begin{equation}
+  u_j=W h_j + g_j\,(\alpha/r) BA h_j,\qquad
+  g_j=\mathbb{1}[j\geq k-1].
+\end{equation}
+Here $r$ is rank and $\alpha$ is scale. Opening the gate at $k$ instead would leave the first suffix prediction to the base.
+
+\textbf{Prefix invariance.} Suppose every trainable residual has this gate, all other weights are frozen, positions are causal, and inference is deterministic. Then the logits at every $j<k-1$ equal the corresponding base logits for the same input sequence. To see this, start with the unchanged token embeddings. At each layer, a query before the boundary can attend only to states before the boundary. All projections there have zero residual. The attention output and tokenwise feed-forward update therefore agree with the base. Induction over layers gives the claim.
+
+The guarantee ends before the boundary. We replay the last input token for the writer and resume the solver from the unmodified cache. The writer can still misread the trace.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[x=.77cm,y=.61cm,every node/.style={font=\sffamily\scriptsize}]
+\foreach \x/\v in {0/1,1/2,2/3,3/4,4/5,5/6,6/7}{
+\node at (\x,3.8) {\v};
+\fill[navy!16] (\x-.44,2.4) rectangle (\x+.44,3.1);
+\fill[rust!75] (\x-.44,1.35) rectangle (\x+.44,2.05);
+\fill[navy!16] (\x-.44,.3) rectangle (\x+.44,1);}
+\foreach \x in {5,6}{\fill[jade] (\x-.44,2.4) rectangle (\x+.44,3.1);}
+\foreach \x in {4,5,6}{\fill[jade] (\x-.44,.3) rectangle (\x+.44,1);}
+\draw[dashed,navy] (4.5,4.2)--(4.5,0);
+\foreach \y/\v in {3.8/Token,2.75/Loss,1.7/Global LoRA,.65/Gated LoRA}{\node[anchor=east] at (-.58,\y) {\v};}
+\end{tikzpicture}
+\caption{With the first answer target at token 6, its prediction comes from token 5. The shaded active region starts one position earlier than the labels. Ordinary suffix training activates the adapter everywhere (orange).}
+\label{fig:gate}
+\end{figure}
+
+\subsection{A paired intervention on the cache}
+We use two comparisons to separate adaptation from activation. First, take the existing suffix adapter that failed under free generation. Hold its weights and the input tokens fixed. Compute the prefix either with the adapter active throughout or with the base model until the last token. This changes the cache available to the same writer. Neither arm is free generation. In both, we supply a prefix the collapsed model might never reach on its own.
+
+Second, train a new writer under the gate with the original 228-example order, 57 AdamW updates, four examples per update and a learning rate of $10^{-4}$. Only the suffix receives cross-entropy loss. We compare this writer under both cache conditions and include a frozen base and PADT readout. An additional control supplies the same closing and boxed-answer cue to the base and to both isolated suffix readers. A cue can remove the need to begin the answer but cannot supply the missing arithmetic.
+
+The primary readout measure is correctness of a protocol-valid answer produced in 64 tokens including any cue. We separately count EOS. No system in this comparison chooses its own boundary. Prefixes that have already closed or ended are excluded before branching, with the same eligible set for all readers at a given checkpoint. Comparisons across checkpoints therefore involve different surviving problems.
+
+\input{reader_results.tex}
+\input{circuit_results.tex}
+
+\section{What is another step worth?}
+A candidate is an observation, not an instruction to submit. Suppose two drafts are each correct with probability $0.7$. Another step could improve one to $0.95$ and leave the other unchanged. A predictor of present correctness alone cannot distinguish these cases. We therefore ask how often an action repairs an error and how often it destroys a correct candidate.
+
+\subsection{A first check on the opportunity to improve}
+We revisited the three stored probe labels for each of the 96 original training questions. Let 1 mean that the recorded output at a position passes the original readiness check. The sequences below include natural endings carried forward by the original protocol.
+
+\begin{table}[h]
+\centering\footnotesize
+\caption{Training trajectories at 512, 1,024 and 1,536 tokens. Positions are read from left to right.}
+\begin{tabular}{@{}llr@{}}\toprule
+Pattern & Interpretation & Questions\\\midrule
+111 & Correct at all three checks &35\\
+011, 001 & Becomes correct and stays correct &41\\
+100, 101, 110 & Loses a correct answer at least once &4\\
+000 & No successful probe &16\\\bottomrule
+\end{tabular}
+\end{table}
+
+The last checkpoint alone succeeds on 77 questions. A selector with access to the labels could recover only three more by retaining earlier answers. There is considerably more room to save work than to improve final accuracy by remembering old answers on this split. This observation led us to prioritize the value of continuing over a large memory module.
+
+Restricting the comparison to pairs of actually triggered probes sharpens the question. Between 512 and 1,024 tokens, 31 of 91 pairs improve and three regress. Between 1,024 and 1,536, ten of 76 improve and none regress. The populations differ. These counts describe the available traces, not a causal estimate of what every additional 512 tokens will buy on a new problem.
+
+\subsection{Four actions from one state}
+The second study uses the base model and a fixed cue for all initial drafts. This avoids selecting a writer on evaluation answers. A state consists of the question, an open prefix, and the draft. The original continuation is kept separate. The verifier is used only after generation.
+
+\textbf{Commit} keeps the first readout. \textbf{Continue} replays up to 384 further tokens of the archived trajectory and reads out again, allowing a natural finish within 448 tokens if the model begins to close. \textbf{Verify} appends the tentative answer and an instruction to check it, then allows up to 256 greedy tokens. This is self-checking with an explicit instruction, not a second independent verifier. \textbf{Restart} uses a fresh no-thinking prompt for the same question with up to 448 greedy tokens. It discards the original path. We count the shared draft once and charge each action for its additional generated tokens and inserted cues. The full prompt prefill and cache management are outside this token measure.
+
+Only one action outcome is observed per state and branch. Continuing follows the saved stochastic trace, whereas new answer branches are greedy. This experiment compares these concrete procedures, including their prompts and decoding rules. It cannot isolate an intrinsic effect of verification or identify an optimal long-horizon policy.
+
+\subsection{Learning paired gains}
+Write $Y_a$ for answer correctness and $C_a$ for the token charge of action $a$. Let $0$ denote immediate commitment. The difference in expected correctness has an interpretable decomposition:
+\begin{align}
+G_a(s)&=\Pr(Y_a=1,Y_0=0\mid s)\nonumber\\
+      &\quad-\Pr(Y_a=0,Y_0=1\mid s).
+\end{align}
+The first term counts repairs and the second counts regressions. A check that makes ten repairs and introduces ten new errors spends tokens without a net accuracy gain.
+
+We fit paired targets $Y_a-Y_0$ and $C_a-C_0$ from training questions only. Eight inexpensive features describe the checkpoint, prompt length, recent bigram repetition, draft length, mean and minimum token log probability, mean log probability of the first three tokens, and presence of a parsed answer. We standardize on training data and fit linear ridge heads with penalty 25 and an unpenalized intercept. The small number of independent questions motivates this restricted model. The action rule is
+\begin{equation}
+ \hat a=\arg\max_a \left[\widehat G_a(s)
+ -\lambda\,\frac{\mathrm{clip}(\widehat{\Delta C}_a,0,448)}{448}\right].
+\end{equation}
+The price $\lambda$ trades a full extra branch against expected correctness. It can change at inference without refitting. This is a one-decision policy under a fixed branch cap. Generalization to arbitrary remaining budgets would require additional evidence.
+
+\input{action_results.tex}

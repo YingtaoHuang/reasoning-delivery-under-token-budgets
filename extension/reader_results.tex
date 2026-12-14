@@ -1,0 +1,21 @@
+\subsection{The failed writer can still answer}
+The most informative control is the adapter that failed in the original experiment. Under free generation it solved one development problem in 32. Now supply 1,024 reasoning tokens from the base model and leave that same adapter active throughout the forward pass. Without any closing cue it finishes all 30 open cases and answers 20 correctly. The original weights can use a long trace when someone else supplies it. We cannot report a jump from 1 to 20 as a performance gain. The second test changes the trajectory, the eligible questions and the decoding regime.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Same-prefix readout without an inserted cue, except the last row. Each entry gives correct answers and EOS counts, respectively, in a 64-token window. The caller supplies the boundary.}
+\begin{tabular}{@{}lrrr@{}}\toprule
+Reader & Dev 512 & Dev 1,024 & Dev 1,536\\
+Open traces & 32 & 30 & 26\\\midrule
+Frozen base & 0 / 0 & 0 / 0 & 0 / 0\\
+Old, global & 7 / 32 & 20 / 30 & 21 / 26\\
+Old, gated & 8 / 27 & 17 / 25 & 20 / 23\\
+New, global & 6 / 32 & 19 / 30 & 21 / 26\\
+New, gated & 6 / 32 & 20 / 30 & 22 / 26\\
+Base with cue & 8 / 4 & 19 / 9 & 22 / 9\\\bottomrule
+\end{tabular}
+\end{table}
+
+The gate alone does not rescue the old adapter. At 1,024 tokens, switching its prefix cache to the base repairs one answer and loses four. Training with the gate restores frequent completion. Yet the new gated reader ends all 32 traces at 512 tokens while getting just six right. Supplying the boundary solves a problem of control over when the writer runs. It does not tell us when to invoke it.
+
+On the 97 open Hard-100 traces at 1,536 tokens, the new gated reader finishes 96 and answers 19 correctly. The closing cue yields 21 correct but only 11 EOS events. The cue can produce a gradeable box and then keep writing. This is why the two counts need not be nested, and why completion alone is a poor proxy for mathematical progress.
