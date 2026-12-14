@@ -1,10 +1,10 @@
-\section{Can a writer leave reasoning untouched?}
-\emph{Post-submission extension.} At a supplied checkpoint, a writer reads the cached reasoning states on a separate branch. The solver retains its original cache.
+\section{Gated Writer for frozen reasoning prefixes}
+\emph{Post-submission extension.} Our Gated Writer (Fig.~\ref{fig:overview}b) adds a position gate to the rank-16 LoRA branch of each Q, K, V, output, gate, up and down projection. The solver keeps its original cache.
 
 \subsection{What does a loss mask protect?}
 A causal transformer with frozen weights $W$ and trainable residual $BA$ predicts the first suffix target at index $k$ from position $k-1$. That position attends to earlier adapted keys and values even if their losses are masked. An update can change both prefix encoding and answer decoding.
 
-We intervene on the first path. For each attention and feed-forward projection, define
+We use the same boundary during training and readout. For each projection, define
 \begin{equation}
   u_j=W h_j + g_j\,(\alpha/r) BA h_j,\qquad
   g_j=\mathbb{1}[j\geq k-1].
@@ -13,7 +13,7 @@ Here $r$ is rank and $\alpha$ is scale. Opening the gate at $k$ instead would le
 
 \textbf{Prefix invariance.} Suppose every trainable residual has this gate, all other weights are frozen, positions are causal, and inference is deterministic. Then the logits at every $j<k-1$ equal the corresponding base logits for the same input sequence. To see this, start with the unchanged token embeddings. At each layer, a query before the boundary can attend only to states before the boundary. All projections there have zero residual. The attention output and tokenwise feed-forward update therefore agree with the base. Induction over layers gives the claim.
 
-The guarantee ends before the boundary. We replay the last input token for the writer and resume the solver from the unmodified cache. The writer can still misread the trace.
+At inference, the base computes keys and values through $k-2$. The writer replays token $k-1$ with LoRA active and generates its own suffix. The solver may continue independently. The gate does not predict readiness.
 
 \begin{figure}[t]
 \centering

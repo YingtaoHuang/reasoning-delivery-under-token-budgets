@@ -1,0 +1,17 @@
+\documentclass[conference]{IEEEtran}
+\usepackage{amsmath,amssymb}
+\pagestyle{empty}
+\hoffset=-1in
+\voffset=-1in
+\newbox\formula
+\newcommand{\eqpage}[1]{%
+\setbox\formula=\hbox{$\displaystyle #1$}%
+\typeout{FORMULA width=\the\wd\formula, height=\the\ht\formula, depth=\the\dp\formula}%
+\shipout\vbox{\special{papersize=420pt,55pt}\vskip3pt\hbox{\hskip3pt\box\formula}}}
+\begin{document}
+\eqpage{\mathcal L_{\rm PADT}=\mathcal L_{\rm end}+\lambda\,\overline{D}_{\rm KL}(\pi_{\rm base}\Vert\pi_\theta)}
+\eqpage{\mathcal L_{\rm CF\text{-}DPO}=-\log\sigma\!\left(\beta[\Delta_w-\Delta_l]\right)-\alpha\,\bar\ell_\theta(y_w)}
+\eqpage{h^{\rm edit}_{16}=h^{\rm base}_{16}+\rho\,(h^{\rm donor}_{16}-h^{\rm base}_{16})}
+\eqpage{u_j=W h_j+\mathrm{I}_{j\geq k-1}\,\frac{\alpha}{r}B A h_j}
+\eqpage{\hat a=\arg\max_a\!\left[\widehat G_a-\lambda\,\frac{\mathrm{clip}(\widehat{\Delta C}_a,0,448)}{448}\right]}
+\end{document}

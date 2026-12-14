@@ -1,8 +1,16 @@
 # Learning to Stop
 
-[Eight-page paper](Learning_to_Stop.pdf) · [Figure 1](Figure_1.pdf) · [Original submission](../report/main.pdf)
+[Eight-page paper](Learning_to_Stop.pdf) · [Figure 1](Figure_1.pdf) · [Poster](Learning_to_Stop_Poster.pdf) · [Original submission](../report/main.pdf)
 
 This directory contains the post-submission extension. The original course report remains in report/.
+
+## Gated Writer
+
+![Frozen decoder and position-gated readout](Figure_1.png)
+
+The blue path is the existing Qwen3-1.7B solver. Our writer gates the rank-16 LoRA residual in all seven attention and MLP projections per block. We train and read with the same boundary. For a first suffix target at position 6, we reuse the base cache through position 4 and replay position 5 with LoRA on. A caller supplies this boundary. The separate decision experiment uses fixed-cue drafts.
+
+On 30 open development prefixes at token 1,024, adding a gate to the old adapter gave 25 completions and 17 correct answers. Training with the gate restored 30 completions and 20 correct answers, matching the always-on adapter while keeping earlier states unchanged. See [the gate](isolated.py) and [training and cached generation](pilot.py).
 
 ## Can a model close its reasoning before it knows the answer?
 
@@ -14,7 +22,14 @@ Qwen3-1.7B wrote 202, reconsidered, and timed out. Training on correct endings a
 
 ## Reading and rebuilding
 
-The PDFs are ready to read. In this directory, run `tectonic Learning_to_Stop.tex` to compile the article. The included Figure_1.pdf is sufficient. To regenerate it, run `python fig1.py` with ReportLab and FIG_FONT_DIR pointing to a folder containing Arial.ttf and Arial Bold.ttf. The heatmap and intervention curves use [aggregate measurements](fig1_data.json).
+The PDFs are ready to read. In this directory, run `tectonic Learning_to_Stop.tex` to compile the article. The included Figure_1.pdf is sufficient. To regenerate the figure and poster, install ReportLab and pypdf. The default macOS fonts directory is /System/Library/Fonts. On other systems, point FIG_FONT_DIR to a directory containing Helvetica.ttc and a Supplemental subdirectory with Times New Roman.ttf and Times New Roman Italic.ttf. The figure and poster use the supplied Qwen logo and [aggregate measurements](fig1_data.json).
+
+~~~sh
+python fig1.py
+tectonic Learning_to_Stop.tex
+tectonic poster_math.tex
+python poster.py
+~~~
 
 ## Running the experiments
 

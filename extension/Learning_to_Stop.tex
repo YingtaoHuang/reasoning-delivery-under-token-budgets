@@ -31,12 +31,12 @@ We probe what the same prefix can deliver and then teach the model to finish on 
 
 Figure~\ref{fig:overview} maps the training objectives and post-submission interventions onto the same decoder. Prefix-Anchored Delivery Tuning (PADT) constrains earlier token distributions. Same-Prefix Counterfactual DPO (CF-DPO) teaches a preference for continuing at an unsuccessful checkpoint and for answering at a successful one. Their contrasting behavior on harder questions motivates the extension.
 
-\textbf{Question after submission.} Can we separate writing a candidate from trusting it? We isolate the writer, intervene on the activations that trigger closure, and test when further computation repairs a draft.
+\textbf{Question after submission.} Can we separate writing a candidate from trusting it? Our Gated Writer reads a draft from frozen prefix states. Separate experiments probe closure and test whether more computation repairs the draft.
 
 \begin{figure*}[t]
 \centering
 \includegraphics[width=\textwidth]{Figure_1.pdf}
-\caption{\textbf{Where can we change a stopping decision?} (a) A Qwen3-1.7B decoding step. Each heatmap column aligns with its block. (b) Each green dot marks a LoRA projection. Normalization and position encoding are omitted. (c,d) After submission, we reused the failed suffix adapter as a donor, replacing one last-position output at a time. A close means \texttt{</think>} ranks first. (e) The submitted losses supervise rollouts. The new writer gates LoRA at position $k-1$ to predict suffix token $k$. A separate policy evaluates fixed-cue drafts.}
+\caption{\textbf{Reading a draft without changing the solver's prefix.} (a) The frozen Qwen3-1.7B decoder. (b) Our Gated Writer multiplies only the LoRA residual by a position gate. For a first suffix target at $k=6$, we cache positions 1--4 with adapters off, then replay position 5 with adapters on. The caller sets the boundary. (c) Submitted objectives. Checks mark preferred continuations. (d) An independent activation swap tests whether \texttt{</think>} ranks first. (e) The policy uses fixed-cue drafts, separate from the writer. Counts compare fixed actions.}
 \label{fig:overview}
 \end{figure*}
 
@@ -198,7 +198,7 @@ Test-time budget forcing~\cite{s1} and Qwen3's thinking-budget interface~\cite{q
 
 Settle~\cite{settle} uses answer stability and regularizes non-stop logits. Distillation transfers teacher reasoning~\cite{reasoningteachers}, often via LoRA~\cite{lora}. We study how suffix training on student traces changes earlier predictions.
 
-Activated LoRA~\cite{alora} supports base-cache reuse. We exploit that separation to test the writer. LearnStop~\cite{learnstop} and BELT~\cite{belt} study learned exits. We compare four actions on a shared trace with one recorded outcome per action.
+Activated LoRA~\cite{alora} already supports base-cache reuse. We study a supervised answer boundary and compare writers trained with and without the gate. LearnStop~\cite{learnstop} and BELT~\cite{belt} study learned exits. We compare four actions on a shared trace with one recorded outcome per action.
 \section{Discussion and Limitations}
 Direct answering remains a strong baseline. The three-model comparison concerns only elicitation. We trained the adapters on 76 questions with one backbone and did the internal interventions on that same backbone. A grade measures answer agreement, not the validity of intermediate steps. Matching updates leaves training FLOPs unmatched. The extension revisits known benchmarks and selected sites, so its findings are exploratory.
 
