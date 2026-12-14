@@ -4,9 +4,18 @@
 
 This directory contains the post-submission extension. The original course report remains in report/.
 
-## Gated Writer
+## Two ways to learn when to answer
 
-![Frozen decoder and position-gated readout](Figure_1.png)
+![Shared rollouts, PADT and CF-DPO, activation swaps and gated readout](Figure_1.png)
+
+Qwen3-1.7B can reach the correct answer and keep thinking until timeout. Training only on the ending can cause the opposite failure. We probe three checkpoints and use verified drafts to train two separate LoRA adapters.
+
+- **PADT** matches earlier next-token distributions to the frozen model and fits a verified ending.
+- **CF-DPO** ranks two continuations of the same prefix. It rewards continuing after an early failure and stopping at the first verified success.
+
+On 100 MATH questions at 2,048 tokens, autonomous strict accuracy averaged 57.3% for PADT and 55.3% for CF-DPO across three training seeds. Direct answering remained stronger on this split. The post-submission experiments trace the failed adapter's internal effect and explore answer readout separately from the decision to submit.
+
+## Gated Writer
 
 The blue path is the existing Qwen3-1.7B solver. Our writer gates the rank-16 LoRA residual in all seven attention and MLP projections per block. We train and read with the same boundary. For a first suffix target at position 6, we reuse the base cache through position 4 and replay position 5 with LoRA on. A caller supplies this boundary. The separate decision experiment uses fixed-cue drafts.
 

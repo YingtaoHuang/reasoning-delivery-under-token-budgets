@@ -1,5 +1,5 @@
 \section{Gated Writer for frozen reasoning prefixes}
-\emph{Post-submission extension.} Our Gated Writer (Fig.~\ref{fig:overview}b) adds a position gate to the rank-16 LoRA branch of each Q, K, V, output, gate, up and down projection. The solver keeps its original cache.
+\emph{Post-submission extension.} Our Gated Writer (Fig.~\ref{fig:overview}e) adds a position gate to the rank-16 LoRA branch of each Q, K, V, output, gate, up and down projection. The solver keeps its original cache.
 
 \subsection{What does a loss mask protect?}
 A causal transformer with frozen weights $W$ and trainable residual $BA$ predicts the first suffix target at index $k$ from position $k-1$. That position attends to earlier adapted keys and values even if their losses are masked. An update can change both prefix encoding and answer decoding.
